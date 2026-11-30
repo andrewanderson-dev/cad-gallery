@@ -27,7 +27,7 @@
     <button id="toggle-spin" class="action-btn">Pause Rotation</button>
     <button id="change-color" class="action-btn">Cycle Hologram Color</button>
   </div>
-  <div id="model-label" class="model-indicator">01 / 03 // Spur Gear Assembly</div>
+  <div id="model-label" class="model-indicator">Loading CAD Model...</div>
   <div class="controls-hint">Hover: Explode &nbsp;|&nbsp; Drag: Rotate &nbsp;|&nbsp; Scroll: Zoom</div>
   <canvas id="holoCanvas"></canvas>
 
@@ -37,58 +37,156 @@ let width, height;
 function resize() { width = canvas.width = window.innerWidth; height = canvas.height = window.innerHeight; }
 window.addEventListener('resize', resize); resize();
 
-function addShape(v, e, rOut, rIn, steps, isGear, thick, zOff, expZ, cx = 0, cy = 0) {
-  const s = v.length;
-  for (let l = 0; l < 2; l++) {
-    const z = zOff + (l === 0 ? -thick / 2 : thick / 2);
-    for (let i = 0; i < steps; i++) {
-      const a = (i / steps) * Math.PI * 2;
-      const r = isGear && (i % 4 === 1 || i % 4 === 2) ? rOut : rIn;
-      v.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r, z, expZ });
+const galleryConfig = new Array(
+  {
+    name: '01 / 01 // Custom SOLIDWORKS Part',
+    parts: new Array(
+      { file: './batt1.stl', ex: 0, ey: 0, ez: 0 }
+    )
+  }
+);
+
+function parseSTL(buffer, ex, ey, ez) {
+  const view = new DataView(buffer);
+  const isBinary = buffer.byteLength >= 84 && (84 + view.getUint32(80, true) * 50 === buffer.byteLength);
+  const tris = new Array();
+
+  if (isBinary) {
+    const count = view.getUint32(80, true);
+    for (let i = 0; i < count; i++) {
+      const off = 84 + i * 50;
+      const p1 = { x: view.getFloat32(off + 12, true), y: view.getFloat32(off + 16, true), z: view.getFloat32(off + 20, true) };
+      const p2 = { x: view.getFloat32(off + 24, true), y: view.getFloat32(off + 28, true), z: view.getFloat32(off + 32, true) };
+      const p3 = { x: view.getFloat32(off + 36, true), y: view.getFloat32(off + 40, true), z: view.getFloat32(off + 44, true) };
+      tris.push({ p1, p2, p3 });
+    }
+  } else {
+    const text = new TextDecoder().decode(buffer);
+    const vRegex = /vertex\s+([^\s]+)\s+([^\s]+)\s+([^\s]+)/g;
+    const pts = new Array();
+    let m;
+    while ((m = vRegex.exec(text)) !== null) {
+      pts.push({ x: parseFloat(m.at(1)), y: parseFloat(m.at(2)), z: parseFloat(m.at(3)) });
+      if (pts.length === 3) {
+        tris.push({ p1: pts.at(0), p2: pts.at(1), p3: pts.at(2) });
+        pts.length = 0;
+      }
     }
   }
-  for (let i = 0; i < steps; i++) {
-    const n = (i + 1) % steps;
-    e.push(new Array(s + i, s + n), new Array(s + steps + i, s + steps + n), new Array(s + i, s + steps + i));
+
+  const vMap = new Map(), verts = new Array(), edgeMap = new Map();
+  const getVIdx = (pt) => {
+    const key = `${pt.x.toFixed(4)},${pt.y.toFixed(4)},${pt.z.toFixed(4)}`;
+    if (!vMap.has(key)) {
+      vMap.set(key, verts.length);
+      verts.push({ x: pt.x, y: -pt.y, z: pt.z, ex: ex, ey: -ey, ez: ez });
+    }
+    return vMap.get(key);
+  };
+
+  for (const t of tris) {
+    const ux = t.p2.x - t.p1.x, uy = t.p2.y - t.p1.y, uz = t.p2.z - t.p1.z;
+    const vx = t.p3.x - t.p1.x, vy = t.p3.y - t.p1.y, vz = t.p3.z - t.p1.z;
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    const norm = { x: nx / len, y: ny / len, z: nz / len };
+
+    const triIdx = new Array(getVIdx(t.p1), getVIdx(t.p2), getVIdx(t.p3));
+    for (let k = 0; k < 3; k++) {
+      const a = triIdx.at(k), b = triIdx.at((k + 1) % 3);
+      const eKey = a < b ? `${a}_${b}` : `${b}_${a}`;
+      if (!edgeMap.has(eKey)) {
+        edgeMap.set(eKey, { a, b, n1: norm, count: 1 });
+      } else {
+        const entry = edgeMap.get(eKey);
+        entry.n2 = norm;
+        entry.count++;
+      }
+    }
   }
+
+  const edges = new Array();
+  const cosThreshold = Math.cos((22 * Math.PI) / 180);
+  for (const e of edgeMap.values()) {
+    if (e.count === 1 || !e.n2) {
+      edges.push({ a: e.a, b: e.b });
+    } else {
+      const dot = e.n1.x * e.n2.x + e.n1.y * e.n2.y + e.n1.z * e.n2.z;
+      if (dot < cosThreshold) edges.push({ a: e.a, b: e.b });
+    }
+  }
+  return { verts, edges };
 }
 
-const models = [
-  (() => {
-    const v = [], e = [];
-    addShape(v, e, 200, 166, 80, true, 48, 0, 0);
-    addShape(v, e, 94, 75, 48, true, 74, 0, 110);
-    addShape(v, e, 44, 44, 24, false, 176, 0, -115);
-    addShape(v, e, 56, 56, 24, false, 14, 52, 195);
-    return { name: '01 / 03 // Spur Gear Assembly', v, e, zMin: -210, zMax: 265 };
-  })(),
-  (() => {
-    const v = [], e = [];
-    addShape(v, e, 200, 200, 36, false, 44, 0, 0);
-    addShape(v, e, 176, 176, 36, false, 44, 0, 0);
-    addShape(v, e, 68, 54, 48, true, 52, 0, -110);
-    for (let p = 0; p < 3; p++) {
-      const a = (p / 3) * Math.PI * 2, cx = Math.cos(a) * 114, cy = Math.sin(a) * 114;
-      addShape(v, e, 54, 42, 40, true, 46, 0, 95, cx, cy);
-      addShape(v, e, 18, 18, 16, false, 68, 0, 185, cx, cy);
-    }
-    return { name: '02 / 03 // Planetary Drive System', v, e, zMin: -160, zMax: 240 };
-  })(),
-  (() => {
-    const v = [], e = [];
-    addShape(v, e, 185, 185, 32, false, 24, -22, -90);
-    addShape(v, e, 70, 70, 24, false, 90, -55, -155);
-    addShape(v, e, 185, 185, 32, false, 24, 22, 90);
-    addShape(v, e, 70, 70, 24, false, 90, 55, 155);
-    for (let b = 0; b < 6; b++) {
-      const a = (b / 6) * Math.PI * 2;
-      addShape(v, e, 16, 16, 12, false, 76, 0, 210, Math.cos(a) * 135, Math.sin(a) * 135);
-    }
-    return { name: '03 / 03 // Flanged Shaft Coupler', v, e, zMin: -220, zMax: 260 };
-  })()
-];
+function normalizeAssembly(name, partMeshes) {
+  const v = new Array(), e = new Array();
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
 
-let mIdx = 0, rotX = 0.18, rotY = -0.55, zoom = 1.0, autoSpin = true, isExp = false, isHovering = false, expP = 0, drag = false, lastM = { x: 0, y: 0 }, cIdx = 0;
+  for (const pm of partMeshes) {
+    const offset = v.length;
+    for (const pt of pm.verts) {
+      minX = Math.min(minX, pt.x); maxX = Math.max(maxX, pt.x);
+      minY = Math.min(minY, pt.y); maxY = Math.max(maxY, pt.y);
+      minZ = Math.min(minZ, pt.z); maxZ = Math.max(maxZ, pt.z);
+      v.push(pt);
+    }
+    for (const edge of pm.edges) e.push({ a: edge.a + offset, b: edge.b + offset });
+  }
+
+  const cx = (minX + maxX) / 2 || 0, cy = (minY + maxY) / 2 || 0, cz = (minZ + maxZ) / 2 || 0;
+  const maxDim = Math.max(maxX - minX, maxY - minY, maxZ - minZ) || 1;
+  const normScale = 360 / maxDim;
+
+  for (const pt of v) {
+    pt.x = (pt.x - cx) * normScale;
+    pt.y = (pt.y - cy) * normScale;
+    pt.z = (pt.z - cz) * normScale;
+    pt.ex *= normScale;
+    pt.ey *= normScale;
+    pt.ez *= normScale;
+  }
+  return { name, v, e };
+}
+
+const loadedModels = new Array();
+let mIdx = 0;
+
+async function initGallery() {
+  for (const cfg of galleryConfig) {
+    try {
+      const meshes = new Array();
+      for (const p of cfg.parts) {
+        const res = await fetch(p.file);
+        if (!res.ok) throw new Error(`Missing ${p.file}`);
+        const buf = await res.arrayBuffer();
+        meshes.push(parseSTL(buf, p.ex, p.ey, p.ez));
+      }
+      loadedModels.push(normalizeAssembly(cfg.name, meshes));
+    } catch (err) {
+      console.error(err);
+      document.getElementById('model-label').textContent = `Drag & drop an .STL file here (or upload ${cfg.parts.at(0).file})`;
+    }
+  }
+  if (loadedModels.length > 0) {
+    document.getElementById('model-label').textContent = loadedModels.at(0).name;
+  }
+}
+initGallery();
+
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer.files.item(0);
+  if (!file) return;
+  const buf = await file.arrayBuffer();
+  const mesh = parseSTL(buf, 0, 0, 0);
+  const model = normalizeAssembly(`Preview // ${file.name}`, new Array(mesh));
+  loadedModels.push(model);
+  mIdx = loadedModels.length - 1;
+  document.getElementById('model-label').textContent = model.name;
+});
+
+let rotX = 0.25, rotY = -0.55, zoom = 1.0, autoSpin = true, isExp = false, isHovering = false, expP = 0, drag = false, lastM = { x: 0, y: 0 }, cIdx = 0;
 const colors = new Array('#00f3ff', '#ffffff', '#00ff88', '#ff9900', '#b84dff');
 
 function applyThemeColor(c) {
@@ -101,8 +199,9 @@ function applyThemeColor(c) {
 }
 
 function switchModel(d) {
-  mIdx = (mIdx + d + models.length) % models.length;
-  document.getElementById('model-label').textContent = models.at(mIdx).name;
+  if (loadedModels.length === 0) return;
+  mIdx = (mIdx + d + loadedModels.length) % loadedModels.length;
+  document.getElementById('model-label').textContent = loadedModels.at(mIdx).name;
 }
 document.getElementById('prev-model').onclick = () => switchModel(-1);
 document.getElementById('next-model').onclick = () => switchModel(1);
@@ -118,56 +217,7 @@ window.onmousemove = (e) => {
     lastM = { x: e.clientX, y: e.clientY };
   }
   const hitRadius = Math.min(width, height) * 0.38 * zoom;
-  const distFromCenter = Math.hypot(e.clientX - width / 2, e.clientY - height / 2);
-  isHovering = e.target === canvas && distFromCenter <= hitRadius;
+  isHovering = e.target === canvas && Math.hypot(e.clientX - width / 2, e.clientY - height / 2) <= hitRadius;
 };
-canvas.addEventListener('wheel', (e) => { e.preventDefault(); zoom = Math.max(0.3, Math.min(2.5, zoom * (e.deltaY > 0 ? 0.92 : 1.08))); }, { passive: false });
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); zoom = Math.max(0.3, Math.min(3.0, zoom * (e.deltaY > 0 ? 0.92 : 1.08))); }, { passive: false });
 
-document.getElementById('toggle-explode').onclick = (e) => {
-  isExp = !isExp;
-  e.target.classList.toggle('active', isExp);
-  e.target.textContent = isExp ? 'Collapse View' : 'Exploded View';
-  applyThemeColor(colors.at(cIdx));
-};
-document.getElementById('toggle-spin').onclick = (e) => { autoSpin = !autoSpin; e.target.textContent = autoSpin ? 'Pause Rotation' : 'Resume Rotation'; };
-document.getElementById('change-color').onclick = () => {
-  cIdx = (cIdx + 1) % colors.length;
-  applyThemeColor(colors.at(cIdx));
-};
-
-function project(pt) {
-  const zC = pt.z + (pt.expZ || 0) * expP;
-  const cY = Math.cos(rotY), sY = Math.sin(rotY), x = pt.x * cY - zC * sY;
-  let z = zC * cY + pt.x * sY;
-  const cX = Math.cos(rotX), sX = Math.sin(rotX), y = pt.y * cX - z * sX;
-  z = z * cX + pt.y * sX;
-  const scale = ((Math.min(width, height) * 0.41) / 200) * (750 / (750 + z)) * zoom;
-  return { x: width / 2 + x * scale, y: height / 2 + y * scale };
-}
-
-function render() {
-  if (autoSpin && !drag) rotY += 0.002;
-  const targetExp = (isExp || isHovering) ? 1 : 0;
-  expP += (targetExp - expP) * 0.08;
-  ctx.fillStyle = '#050a12';
-  ctx.fillRect(0, 0, width, height);
-
-  const col = colors.at(cIdx), mod = models.at(mIdx);
-  if (expP > 0.02) {
-    const a1 = project({ x: 0, y: 0, z: mod.zMin * expP }), a2 = project({ x: 0, y: 0, z: mod.zMax * expP });
-    ctx.save(); ctx.setLineDash(new Array(6, 6)); ctx.strokeStyle = col; ctx.globalAlpha = 0.35 * expP; ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.moveTo(a1.x, a1.y); ctx.lineTo(a2.x, a2.y); ctx.stroke(); ctx.restore();
-  }
-
-  const proj = mod.v.map(project);
-  ctx.shadowBlur = 14; ctx.shadowColor = col; ctx.strokeStyle = col; ctx.globalAlpha = 0.88; ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  for (const pair of mod.e) { ctx.moveTo(proj.at(pair.at(0)).x, proj.at(pair.at(0)).y); ctx.lineTo(proj.at(pair.at(1)).x, proj.at(pair.at(1)).y); }
-  ctx.stroke();
-  ctx.shadowBlur = 0; ctx.globalAlpha = 1;
-  requestAnimationFrame(render);
-}
-render();
-</script>
-</body>
-</html>
