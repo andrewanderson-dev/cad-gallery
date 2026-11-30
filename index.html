@@ -12,13 +12,13 @@
   .nav-arrow:hover { background: currentColor; color: #050a12; box-shadow: 0 0 15px currentColor; }
   #prev-model { left: 20px; }
   #next-model { right: 20px; }
-  .model-indicator { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); font-size: 0.85rem; letter-spacing: 2px; text-transform: uppercase; opacity: 0.85; pointer-events: none; text-shadow: 0 0 8px currentColor; white-space: nowrap; }
-  .controls-panel { position: absolute; bottom: 20px; left: 20px; background: rgba(5,15,28,0.8); border: 1px solid rgba(0,243,255,0.4); padding: 10px 14px; border-radius: 6px; display: flex; gap: 12px; align-items: center; backdrop-filter: blur(4px); z-index: 10; }
-  .controls-hint { position: absolute; bottom: 20px; right: 20px; background: rgba(5,15,28,0.65); border: 1px solid rgba(0,243,255,0.25); padding: 10px 14px; border-radius: 6px; font-size: 0.8rem; opacity: 0.85; pointer-events: none; backdrop-filter: blur(4px); }
+  .model-indicator { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); font-size: 0.85rem; letter-spacing: 2px; text-transform: uppercase; opacity: 0.85; pointer-events: none; text-shadow: 0 0 8px currentColor; text-align: center; }
+  .controls-panel { position: absolute; bottom: 20px; left: 20px; background: rgba(5,15,28,0.8); border: 1px solid rgba(0,243,255,0.4); padding: 10px 14px; border-radius: 6px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; backdrop-filter: blur(4px); z-index: 10; }
+  .controls-hint { position: absolute; bottom: 20px; right: 20px; background: rgba(5,15,28,0.65); border: 1px solid rgba(0,243,255,0.25); padding: 10px 14px; border-radius: 6px; font-size: 0.8rem; opacity: 0.85; pointer-events: none; backdrop-filter: blur(4px); z-index: 10; }
   button.action-btn { background: rgba(255,255,255,0.08); border: 1px solid #00f3ff; color: #00f3ff; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-weight: bold; transition: 0.2s; }
   button.action-btn:hover, button.action-btn.active { background: #00f3ff; color: #050a12; box-shadow: 0 0 12px #00f3ff; }
-  .detail-control { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; font-weight: bold; }
-  input[type="range"] { width: 75px; accent-color: #00f3ff; cursor: pointer; }
+  .slider-group { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; font-weight: bold; }
+  input[type="range"] { width: 75px; accent-color: currentColor; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -28,10 +28,10 @@
     <button id="toggle-explode" class="action-btn">Exploded View</button>
     <button id="toggle-spin" class="action-btn">Pause Rotation</button>
     <button id="change-color" class="action-btn">Cycle Color</button>
-    <div class="detail-control">
+    <div class="slider-group">
       <span>Detail:</span>
       <input type="range" id="edge-angle" min="0" max="45" value="8">
-      <span id="angle-val">8°</span>
+      <span id="angle-val">8&deg;</span>
     </div>
   </div>
   <div id="model-label" class="model-indicator">Loading CAD Assembly...</div>
@@ -44,25 +44,26 @@ let width, height;
 function resize() { width = canvas.width = window.innerWidth; height = canvas.height = window.innerHeight; }
 window.addEventListener('resize', resize); resize();
 
-// Build list of 27 parts inside ./models/battery-assembly/
-const batteryParts = [];
-for (let i = 1; i <= 27; i++) {
-  const num = String(i).padStart(2, '0');
-  batteryParts.push({ file: `./models/battery-assembly/batt1-part-${num}.stl` });
+function buildPartList(folder, prefix, count, ext) {
+  const list = new Array();
+  for (let i = 1; i <= count; i++) {
+    const num = String(i).padStart(2, '0');
+    list.push({ file: `${folder}/${prefix}${num}.${ext}` });
+  }
+  return list;
 }
 
-const galleryConfig = [
-  {
-    name: '01 / 01 // Battery Assembly (27 Parts)',
-    autoExplodeStrength: 0.65,
-    parts: batteryParts
-  }
-];
+const galleryConfig = new Array({
+  name: '01 / 01 // Battery Assembly (27 Parts)',
+  explodeMode: 'vertical', // 'vertical' stacks parts along Y-axis; 'radial' spreads outward in 3D
+  explodeStrength: 0.85,
+  parts: buildPartList('./models/battery-assembly', 'batt1-part-', 27, 'stl')
+});
 
-function parseRawSTL(buffer) {
+function parseSTL(buffer) {
   const view = new DataView(buffer);
   const isBinary = buffer.byteLength >= 84 && (84 + view.getUint32(80, true) * 50 === buffer.byteLength);
-  const tris = [];
+  const tris = new Array();
 
   if (isBinary) {
     const count = view.getUint32(80, true);
@@ -75,196 +76,190 @@ function parseRawSTL(buffer) {
       });
     }
   } else {
-    const text = new TextDecoder().decode(buffer);
-    const vRegex = /vertex\s+([^\s]+)\s+([^\s]+)\s+([^\s]+)/g;
-    const pts = [];
+    const text = new TextDecoder().decode(buffer), vRegex = /vertex\s+([^\s]+)\s+([^\s]+)\s+([^\s]+)/g, pts = new Array();
     let m;
     while ((m = vRegex.exec(text)) !== null) {
-      pts.push({ x: parseFloat(m[1]), y: parseFloat(m[2]), z: parseFloat(m[3]) });
-      if (pts.length === 3) {
-        tris.push({ p1: pts[0], p2: pts[1], p3: pts[2] });
-        pts.length = 0;
+      pts.push({ x: parseFloat(m.at(1)), y: parseFloat(m.at(2)), z: parseFloat(m.at(3)) });
+      if (pts.length === 3) { tris.push({ p1: pts.at(0), p2: pts.at(1), p3: pts.at(2) }); pts.length = 0; }
+    }
+  }
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const t of tris) {
+    for (const p of new Array(t.p1, t.p2, t.p3)) {
+      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+      minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+    }
+  }
+  const diag = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) || 1;
+  const invTol = 1 / Math.max(diag * 1e-5, 1e-6);
+
+  const vMap = new Map(), verts = new Array(), edgeMap = new Map();
+  const getVIdx = (pt) => {
+    const key = `${Math.round(pt.x * invTol)}_${Math.round(pt.y * invTol)}_${Math.round(pt.z * invTol)}`;
+    if (!vMap.has(key)) {
+      vMap.set(key, verts.length);
+      verts.push({ x: pt.x, y: -pt.y, z: pt.z, ex: 0, ey: 0, ez: 0 });
+    }
+    return vMap.get(key);
+  };
+
+  for (const t of tris) {
+    const ux = t.p2.x - t.p1.x, uy = t.p2.y - t.p1.y, uz = t.p2.z - t.p1.z;
+    const vx = t.p3.x - t.p1.x, vy = t.p3.y - t.p1.y, vz = t.p3.z - t.p1.z;
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz);
+    if (len === 0) continue;
+    const norm = { x: nx / len, y: ny / len, z: nz / len };
+
+    const triIdx = new Array(getVIdx(t.p1), getVIdx(t.p2), getVIdx(t.p3));
+    for (let k = 0; k < 3; k++) {
+      const a = triIdx.at(k), b = triIdx.at((k + 1) % 3);
+      if (a === b) continue;
+      const eKey = a < b ? `${a}_${b}` : `${b}_${a}`;
+      if (!edgeMap.has(eKey)) {
+        edgeMap.set(eKey, { a, b, n1: norm, minDot: 1, count: 1 });
+      } else {
+        const entry = edgeMap.get(eKey);
+        const dot = entry.n1.x * norm.x + entry.n1.y * norm.y + entry.n1.z * norm.z;
+        entry.minDot = Math.min(entry.minDot, dot);
+        entry.count++;
       }
     }
   }
-  return tris;
+
+  const allEdges = Array.from(edgeMap.values());
+  let cx = 0, cy = 0, cz = 0;
+  for (const pt of verts) { cx += pt.x; cy += pt.y; cz += pt.z; }
+  const vCount = verts.length || 1;
+  return { verts, allEdges, center: { x: cx / vCount, y: cy / vCount, z: cz / vCount } };
 }
 
-function buildFilteredMesh(rawParts, angleDeg, explodeStrength) {
-  const v = [], allEdges = [];
+function buildAssembly(name, partMeshes, explodeMode = 'vertical', explodeStrength = 0.85) {
+  const v = new Array(), allEdges = new Array();
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
 
-  // First pass: find global bounding box across all 27 parts
-  for (const rp of rawParts) {
-    for (const t of rp.tris) {
-      for (const p of [t.p1, t.p2, t.p3]) {
-        const py = -p.y;
-        if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
-        if (py < minY) minY = py; if (py > maxY) maxY = py;
-        if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z;
-      }
+  for (const pm of partMeshes) {
+    for (const pt of pm.verts) {
+      minX = Math.min(minX, pt.x); maxX = Math.max(maxX, pt.x);
+      minY = Math.min(minY, pt.y); maxY = Math.max(maxY, pt.y);
+      minZ = Math.min(minZ, pt.z); maxZ = Math.max(maxZ, pt.z);
     }
   }
 
-  const cx = (minX + maxX) / 2 || 0;
-  const cy = (minY + maxY) / 2 || 0;
-  const cz = (minZ + maxZ) / 2 || 0;
-  const diag = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) || 1;
-  const weldEps = diag * 1e-5;
-  const invEps = 1 / weldEps;
-  const normScale = 360 / (Math.max(maxX - minX, maxY - minY, maxZ - minZ) || 1);
-  const cosThreshold = Math.cos((angleDeg * Math.PI) / 180);
+  const cx = (minX + maxX) / 2 || 0, cy = (minY + maxY) / 2 || 0, cz = (minZ + maxZ) / 2 || 0;
+  const maxDim = Math.max(maxX - minX, maxY - minY, maxZ - minZ) || 1;
+  const normScale = 340 / maxDim;
 
-  // Second pass: weld vertices per part, extract sharp edges, and compute radial explosion vector
-  for (const rp of rawParts) {
-    const vMap = new Map(), partVerts = [], edgeMap = new Map();
-    let pMinX = Infinity, pMaxX = -Infinity, pMinY = Infinity, pMaxY = -Infinity, pMinZ = Infinity, pMaxZ = -Infinity;
+  // Sort parts vertically (from top to bottom) so stacked layers separate cleanly in order
+  const sortedParts = partMeshes.slice().sort((a, b) => a.center.y - b.center.y);
+  const totalParts = sortedParts.length;
 
-    const getVIdx = (pt) => {
-      const px = pt.x, py = -pt.y, pz = pt.z;
-      const key = `${Math.round(px * invEps)}_${Math.round(py * invEps)}_${Math.round(pz * invEps)}`;
-      if (!vMap.has(key)) {
-        vMap.set(key, partVerts.length);
-        partVerts.push({ x: px, y: py, z: pz, ex: 0, ey: 0, ez: 0 });
-        if (px < pMinX) pMinX = px; if (px > pMaxX) pMaxX = px;
-        if (py < pMinY) pMinY = py; if (py > pMaxY) pMaxY = py;
-        if (pz < pMinZ) pMinZ = pz; if (pz > pMaxZ) pMaxZ = pz;
-      }
-      return vMap.get(key);
-    };
+  for (let idx = 0; idx < totalParts; idx++) {
+    const pm = sortedParts.at(idx);
+    const offset = v.length;
 
-    for (const t of rp.tris) {
-      const p1 = { x: t.p1.x, y: -t.p1.y, z: t.p1.z };
-      const p2 = { x: t.p2.x, y: -t.p2.y, z: t.p2.z };
-      const p3 = { x: t.p3.x, y: -t.p3.y, z: t.p3.z };
-      const ux = p2.x - p1.x, uy = p2.y - p1.y, uz = p2.z - p1.z;
-      const vx = p3.x - p1.x, vy = p3.y - p1.y, vz = p3.z - p1.z;
-      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-      const len = Math.hypot(nx, ny, nz) || 1;
-      const norm = { x: nx / len, y: ny / len, z: nz / len };
-
-      const idx = [getVIdx(t.p1), getVIdx(t.p2), getVIdx(t.p3)];
-      for (let k = 0; k < 3; k++) {
-        const a = idx[k], b = idx[(k + 1) % 3];
-        if (a === b) continue;
-        const eKey = a < b ? `${a}_${b}` : `${b}_${a}`;
-        if (!edgeMap.has(eKey)) {
-          edgeMap.set(eKey, { a, b, minDot: 1, count: 1, refNorm: norm });
-        } else {
-          const entry = edgeMap.get(eKey);
-          const dot = entry.refNorm.x * norm.x + entry.refNorm.y * norm.y + entry.refNorm.z * norm.z;
-          if (dot < entry.minDot) entry.minDot = dot;
-          entry.count++;
-        }
-      }
+    let ex = 0, ey = 0, ez = 0;
+    if (explodeMode === 'vertical') {
+      // Pure vertical stack explosion along Y-axis based on each part's vertical height & stack rank
+      const rankOffset = totalParts > 1 ? ((idx / (totalParts - 1)) - 0.5) * maxDim * 0.65 : 0;
+      const heightOffset = (pm.center.y - cy) * 0.75;
+      ey = (rankOffset + heightOffset) * explodeStrength;
+    } else {
+      ex = (pm.center.x - cx) * explodeStrength;
+      ey = (pm.center.y - cy) * explodeStrength;
+      ez = (pm.center.z - cz) * explodeStrength;
     }
 
-    // Calculate part center offset from global center for outward radial explosion
-    const pcx = ((pMinX + pMaxX) / 2 || cx) - cx;
-    const pcy = ((pMinY + pMaxY) / 2 || cy) - cy;
-    const pcz = ((pMinZ + pMaxZ) / 2 || cz) - cz;
-    const ex = pcx * explodeStrength * normScale;
-    const ey = pcy * explodeStrength * normScale;
-    const ez = pcz * explodeStrength * normScale;
-
-    const vOffset = v.length;
-    for (const pt of partVerts) {
-      pt.x = (pt.x - cx) * normScale;
-      pt.y = (pt.y - cy) * normScale;
-      pt.z = (pt.z - cz) * normScale;
-      pt.ex = ex;
-      pt.ey = ey;
-      pt.ez = ez;
-      v.push(pt);
+    for (const pt of pm.verts) {
+      v.push({
+        x: (pt.x - cx) * normScale,
+        y: (pt.y - cy) * normScale,
+        z: (pt.z - cz) * normScale,
+        ex: ex * normScale,
+        ey: ey * normScale,
+        ez: ez * normScale
+      });
     }
-
-    for (const e of edgeMap.values()) {
-      if (e.count === 1 || e.minDot < cosThreshold) {
-        allEdges.push({ a: e.a + vOffset, b: e.b + vOffset });
-      }
+    for (const edge of pm.allEdges) {
+      allEdges.push({ a: edge.a + offset, b: edge.b + offset, minDot: edge.minDot, count: edge.count });
     }
   }
 
-  return { v, e: allEdges };
+  const assembly = { name, v, allEdges, activeEdges: new Array() };
+  filterEdgesByAngle(assembly, parseFloat(document.getElementById('edge-angle').value));
+  return assembly;
 }
 
-const loadedModels = [];
+function filterEdgesByAngle(assembly, angleDeg) {
+  const cosThreshold = Math.cos((angleDeg * Math.PI) / 180);
+  assembly.activeEdges = assembly.allEdges.filter(e => e.count === 1 || e.minDot < cosThreshold);
+}
+
+const loadedModels = new Array();
 let mIdx = 0;
-let currentAngle = 8;
 
 async function initGallery() {
+  const label = document.getElementById('model-label');
   for (const cfg of galleryConfig) {
-    const rawParts = [];
     let loadedCount = 0;
     const total = cfg.parts.length;
+    label.textContent = `Loading CAD Assembly (0 / ${total})...`;
 
-    await Promise.all(cfg.parts.map(async (p) => {
+    const results = await Promise.all(cfg.parts.map(async (p) => {
       try {
         const res = await fetch(p.file);
-        if (!res.ok) return;
-        const buf = await res.arrayBuffer();
-        rawParts.push({ tris: parseRawSTL(buf) });
+        if (!res.ok) return null;
+        const mesh = parseSTL(await res.arrayBuffer());
         loadedCount++;
-        document.getElementById('model-label').textContent = `Loading CAD Assembly (${loadedCount} / ${total})...`;
+        label.textContent = `Loading CAD Assembly (${loadedCount} / ${total})...`;
+        return mesh;
       } catch (err) {
-        console.warn('Skipped missing part:', p.file);
+        return null;
       }
     }));
 
-    if (rawParts.length > 0) {
-      const built = buildFilteredMesh(rawParts, currentAngle, cfg.autoExplodeStrength);
-      loadedModels.push({
-        name: `${cfg.name} [${rawParts.length}/${total} Loaded]`,
-        rawParts,
-        explodeStrength: cfg.autoExplodeStrength,
-        v: built.v,
-        e: built.e
-      });
+    const validMeshes = results.filter(m => m !== null && m.verts.length > 0);
+    if (validMeshes.length > 0) {
+      loadedModels.push(buildAssembly(`${cfg.name} [${validMeshes.length}/${total}]`, validMeshes, cfg.explodeMode, cfg.explodeStrength));
     } else {
-      document.getElementById('model-label').textContent = 'Check ./models/battery-assembly/batt1-part-01.stl (or drag & drop .STL here)';
+      label.textContent = `Could not find files in ${cfg.parts.at(0).file} (or drag & drop .STL here)`;
     }
   }
   if (loadedModels.length > 0) {
-    document.getElementById('model-label').textContent = loadedModels[0].name;
+    label.textContent = loadedModels.at(0).name;
   }
 }
 initGallery();
 
-// Live Detail Angle Slider
 document.getElementById('edge-angle').addEventListener('input', (e) => {
-  currentAngle = parseInt(e.target.value, 10);
-  document.getElementById('angle-val').textContent = `${currentAngle}°`;
-  if (loadedModels.length > 0) {
-    const mod = loadedModels[mIdx];
-    const rebuilt = buildFilteredMesh(mod.rawParts, currentAngle, mod.explodeStrength);
-    mod.v = rebuilt.v;
-    mod.e = rebuilt.e;
-  }
+  const deg = parseFloat(e.target.value);
+  document.getElementById('angle-val').innerHTML = `${deg}&deg;`;
+  for (const mod of loadedModels) filterEdgesByAngle(mod, deg);
 });
 
-// Drag & Drop support for testing any local .STL files
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', async (e) => {
   e.preventDefault();
-  const files = Array.from(e.dataTransfer.files);
+  const files = Array.from(e.dataTransfer.files).filter(f => f.name.toLowerCase().endsWith('.stl'));
   if (files.length === 0) return;
-  const rawParts = [];
-  for (const f of files) {
-    rawParts.push({ tris: parseRawSTL(await f.arrayBuffer()) });
+  const meshes = new Array();
+  for (const file of files) {
+    meshes.push(parseSTL(await file.arrayBuffer()));
   }
-  const built = buildFilteredMesh(rawParts, currentAngle, 0.65);
-  const label = files.length === 1 ? `Preview // ${files[0].name}` : `Preview // ${files.length} Parts`;
-  loadedModels.push({ name: label, rawParts, explodeStrength: 0.65, v: built.v, e: built.e });
+  const title = files.length === 1 ? `Preview // ${files.at(0).name}` : `Preview // ${files.length} Parts`;
+  const model = buildAssembly(title, meshes, 'vertical', 0.85);
+  loadedModels.push(model);
   mIdx = loadedModels.length - 1;
-  document.getElementById('model-label').textContent = label;
+  document.getElementById('model-label').textContent = model.name;
 });
 
-let rotX = 0.25, rotY = -0.55, zoom = 1.0, autoSpin = true, isExp = false, isHovering = false, expP = 0, drag = false, lastM = { x: 0, y: 0 }, cIdx = 0;
-const colors = ['#00f3ff', '#ffffff', '#00ff88', '#ff9900', '#b84dff'];
+let rotX = 0.28, rotY = -0.55, zoom = 1.0, autoSpin = true, isExp = false, isHovering = false, expP = 0, drag = false, lastM = { x: 0, y: 0 }, cIdx = 0;
+const colors = new Array('#00f3ff', '#ffffff', '#00ff88', '#ff9900', '#b84dff');
 
 function applyThemeColor(c) {
   document.body.style.color = c;
-  document.getElementById('edge-angle').style.accentColor = c;
   document.querySelectorAll('.nav-arrow, .action-btn').forEach(b => {
     b.style.borderColor = c;
     b.style.color = b.classList.contains('active') ? '#050a12' : c;
@@ -275,7 +270,7 @@ function applyThemeColor(c) {
 function switchModel(d) {
   if (loadedModels.length === 0) return;
   mIdx = (mIdx + d + loadedModels.length) % loadedModels.length;
-  document.getElementById('model-label').textContent = loadedModels[mIdx].name;
+  document.getElementById('model-label').textContent = loadedModels.at(mIdx).name;
 }
 document.getElementById('prev-model').onclick = () => switchModel(-1);
 document.getElementById('next-model').onclick = () => switchModel(1);
@@ -294,14 +289,9 @@ window.onmousemove = (e) => {
 };
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); zoom = Math.max(0.3, Math.min(3.0, zoom * (e.deltaY > 0 ? 0.92 : 1.08))); }, { passive: false });
 
-document.getElementById('toggle-explode').onclick = (e) => {
-  isExp = !isExp;
-  e.target.classList.toggle('active', isExp);
-  e.target.textContent = isExp ? 'Collapse View' : 'Exploded View';
-  applyThemeColor(colors[cIdx]);
-};
+document.getElementById('toggle-explode').onclick = (e) => { isExp = !isExp; e.target.classList.toggle('active', isExp); e.target.textContent = isExp ? 'Collapse View' : 'Exploded View'; applyThemeColor(colors.at(cIdx)); };
 document.getElementById('toggle-spin').onclick = (e) => { autoSpin = !autoSpin; e.target.textContent = autoSpin ? 'Pause Rotation' : 'Resume Rotation'; };
-document.getElementById('change-color').onclick = () => { cIdx = (cIdx + 1) % colors.length; applyThemeColor(colors[cIdx]); };
+document.getElementById('change-color').onclick = () => { cIdx = (cIdx + 1) % colors.length; applyThemeColor(colors.at(cIdx)); };
 
 function project(pt) {
   const px = pt.x + pt.ex * expP, py = pt.y + pt.ey * expP, pz = pt.z + pt.ez * expP;
@@ -309,7 +299,7 @@ function project(pt) {
   let z = pz * cY + px * sY;
   const cX = Math.cos(rotX), sX = Math.sin(rotX), y = py * cX - z * sX;
   z = z * cX + py * sX;
-  const scale = ((Math.min(width, height) * 0.41) / 200) * (750 / (750 + z)) * zoom;
+  const scale = ((Math.min(width, height) * 0.40) / 200) * (750 / (750 + z)) * zoom;
   return { x: width / 2 + x * scale, y: height / 2 + y * scale };
 }
 
@@ -319,14 +309,10 @@ function render() {
   ctx.fillStyle = '#050a12';
   ctx.fillRect(0, 0, width, height);
   if (loadedModels.length > 0) {
-    const col = colors[cIdx], mod = loadedModels[mIdx], proj = mod.v.map(project);
+    const col = colors.at(cIdx), mod = loadedModels.at(mIdx), proj = mod.v.map(project);
     ctx.shadowBlur = 12; ctx.shadowColor = col; ctx.strokeStyle = col; ctx.globalAlpha = 0.88; ctx.lineWidth = 1.4;
     ctx.beginPath();
-    for (const edge of mod.e) {
-      const pA = proj[edge.a], pB = proj[edge.b];
-      ctx.moveTo(pA.x, pA.y);
-      ctx.lineTo(pB.x, pB.y);
-    }
+    for (const edge of mod.activeEdges) { const pA = proj.at(edge.a), pB = proj.at(edge.b); ctx.moveTo(pA.x, pA.y); ctx.lineTo(pB.x, pB.y); }
     ctx.stroke();
     ctx.shadowBlur = 0; ctx.globalAlpha = 1;
   }
