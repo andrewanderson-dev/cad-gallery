@@ -39,12 +39,13 @@ window.addEventListener('resize', resize); resize();
 
 const galleryConfig = new Array(
   {
-    name: '01 / 01 // Custom SOLIDWORKS Part',
+    name: '01 / 01 // batt1',
     parts: new Array(
-      { file: './batt1.STL', ex: 0, ey: 0, ez: 0 }
+      { file: './models/batt1.STL', ex: 0, ey: 0, ez: 0 }
     )
   }
 );
+
 
 function parseSTL(buffer, ex, ey, ez) {
   const view = new DataView(buffer);
