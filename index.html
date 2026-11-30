@@ -12,13 +12,13 @@
   .nav-arrow:hover { background: currentColor; color: #050a12; box-shadow: 0 0 15px currentColor; }
   #prev-model { left: 20px; }
   #next-model { right: 20px; }
-  .model-indicator { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); font-size: 0.85rem; letter-spacing: 2px; text-transform: uppercase; opacity: 0.85; pointer-events: none; text-shadow: 0 0 8px currentColor; text-align: center; }
-  .controls-panel { position: absolute; bottom: 20px; left: 20px; background: rgba(5,15,28,0.8); border: 1px solid rgba(0,243,255,0.4); padding: 10px 14px; border-radius: 6px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; backdrop-filter: blur(4px); z-index: 10; }
-  .controls-hint { position: absolute; bottom: 20px; right: 20px; background: rgba(5,15,28,0.65); border: 1px solid rgba(0,243,255,0.25); padding: 10px 14px; border-radius: 6px; font-size: 0.8rem; opacity: 0.85; pointer-events: none; backdrop-filter: blur(4px); z-index: 10; }
+  .model-indicator { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); font-size: 0.85rem; letter-spacing: 2px; text-transform: uppercase; opacity: 0.85; pointer-events: none; text-shadow: 0 0 8px currentColor; }
+  .controls-panel { position: absolute; bottom: 20px; left: 20px; background: rgba(5,15,28,0.8); border: 1px solid rgba(0,243,255,0.4); padding: 10px 14px; border-radius: 6px; display: flex; gap: 12px; align-items: center; backdrop-filter: blur(4px); }
+  .slider-group { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; font-weight: bold; }
+  input[type="range"] { width: 80px; accent-color: #00f3ff; cursor: pointer; }
+  .controls-hint { position: absolute; bottom: 20px; right: 20px; background: rgba(5,15,28,0.65); border: 1px solid rgba(0,243,255,0.25); padding: 10px 14px; border-radius: 6px; font-size: 0.8rem; opacity: 0.85; pointer-events: none; backdrop-filter: blur(4px); }
   button.action-btn { background: rgba(255,255,255,0.08); border: 1px solid #00f3ff; color: #00f3ff; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-weight: bold; transition: 0.2s; }
   button.action-btn:hover, button.action-btn.active { background: #00f3ff; color: #050a12; box-shadow: 0 0 12px #00f3ff; }
-  .slider-group { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; font-weight: bold; }
-  input[type="range"] { width: 75px; accent-color: currentColor; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -27,14 +27,14 @@
   <div class="controls-panel">
     <button id="toggle-explode" class="action-btn">Exploded View</button>
     <button id="toggle-spin" class="action-btn">Pause Rotation</button>
-    <button id="change-color" class="action-btn">Cycle Color</button>
+    <button id="change-color" class="action-btn">Cycle Hologram Color</button>
     <div class="slider-group">
-      <span>Detail:</span>
-      <input type="range" id="edge-angle" min="0" max="45" value="8">
-      <span id="angle-val">8&deg;</span>
+      <label for="detail-slider">Detail:</label>
+      <input type="range" id="detail-slider" min="0" max="45" value="8">
+      <span id="detail-val">8°</span>
     </div>
   </div>
-  <div id="model-label" class="model-indicator">Loading CAD Assembly...</div>
+  <div id="model-label" class="model-indicator">Loading CAD Model...</div>
   <div class="controls-hint">Hover: Explode &nbsp;|&nbsp; Drag: Rotate &nbsp;|&nbsp; Scroll: Zoom</div>
   <canvas id="holoCanvas"></canvas>
 
@@ -44,26 +44,26 @@ let width, height;
 function resize() { width = canvas.width = window.innerWidth; height = canvas.height = window.innerHeight; }
 window.addEventListener('resize', resize); resize();
 
-function buildPartList(folder, prefix, count, ext) {
-  const list = new Array();
-  for (let i = 1; i <= count; i++) {
-    const num = String(i).padStart(2, '0');
-    list.push({ file: `${folder}/${prefix}${num}.${ext}` });
-  }
-  return list;
+// Generate part list: batt1-part-01.stl through batt1-part-27.stl
+const batteryParts = [];
+for (let i = 1; i <= 27; i++) {
+  const num = String(i).padStart(2, '0');
+  batteryParts.push({ file: `./models/battery-assembly/batt1-part-${num}.stl`, ex: 0, ey: 0, ez: 0 });
 }
 
-const galleryConfig = new Array({
-  name: '01 / 01 // Battery Assembly (27 Parts)',
-  explodeMode: 'vertical', // 'vertical' stacks parts along Y-axis; 'radial' spreads outward in 3D
-  explodeStrength: 0.85,
-  parts: buildPartList('./models/battery-assembly', 'batt1-part-', 27, 'stl')
-});
+const galleryConfig = [
+  {
+    name: '01 / 01 // Battery Assembly (27 Parts)',
+    parts: batteryParts,
+    explodeAxis: 'vertical',   // 'vertical' (Y-axis stack) or 'radial'
+    explodeStrength: 0.75      // Separation multiplier along the vertical stack
+  }
+];
 
 function parseSTL(buffer) {
   const view = new DataView(buffer);
   const isBinary = buffer.byteLength >= 84 && (84 + view.getUint32(80, true) * 50 === buffer.byteLength);
-  const tris = new Array();
+  const tris = [];
 
   if (isBinary) {
     const count = view.getUint32(80, true);
@@ -76,31 +76,32 @@ function parseSTL(buffer) {
       });
     }
   } else {
-    const text = new TextDecoder().decode(buffer), vRegex = /vertex\s+([^\s]+)\s+([^\s]+)\s+([^\s]+)/g, pts = new Array();
+    const text = new TextDecoder().decode(buffer), vRegex = /vertex\s+([^\s]+)\s+([^\s]+)\s+([^\s]+)/g, pts = [];
     let m;
     while ((m = vRegex.exec(text)) !== null) {
-      pts.push({ x: parseFloat(m.at(1)), y: parseFloat(m.at(2)), z: parseFloat(m.at(3)) });
-      if (pts.length === 3) { tris.push({ p1: pts.at(0), p2: pts.at(1), p3: pts.at(2) }); pts.length = 0; }
+      pts.push({ x: parseFloat(m[1]), y: parseFloat(m[2]), z: parseFloat(m[3]) });
+      if (pts.length === 3) { tris.push({ p1: pts[0], p2: pts[1], p3: pts[2] }); pts.length = 0; }
     }
   }
 
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const t of tris) {
-    for (const p of new Array(t.p1, t.p2, t.p3)) {
+    for (const p of [t.p1, t.p2, t.p3]) {
       minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
       minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
       minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
     }
   }
   const diag = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) || 1;
-  const invTol = 1 / Math.max(diag * 1e-5, 1e-6);
+  const invTol = 1 / (diag * 1e-5);
 
-  const vMap = new Map(), verts = new Array(), edgeMap = new Map();
+  const vMap = new Map(), verts = [], edgeMap = new Map();
   const getVIdx = (pt) => {
     const key = `${Math.round(pt.x * invTol)}_${Math.round(pt.y * invTol)}_${Math.round(pt.z * invTol)}`;
     if (!vMap.has(key)) {
       vMap.set(key, verts.length);
-      verts.push({ x: pt.x, y: -pt.y, z: pt.z, ex: 0, ey: 0, ez: 0 });
+      // Map SOLIDWORKS Z-up (x, y, z) -> Viewer Y-up (x, -z, y) so horizontal slices stack vertically!
+      verts.push({ x: pt.x, y: -pt.z, z: pt.y, ex: 0, ey: 0, ez: 0 });
     }
     return vMap.get(key);
   };
@@ -109,68 +110,70 @@ function parseSTL(buffer) {
     const ux = t.p2.x - t.p1.x, uy = t.p2.y - t.p1.y, uz = t.p2.z - t.p1.z;
     const vx = t.p3.x - t.p1.x, vy = t.p3.y - t.p1.y, vz = t.p3.z - t.p1.z;
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    const len = Math.hypot(nx, ny, nz);
-    if (len === 0) continue;
-    const norm = { x: nx / len, y: ny / len, z: nz / len };
-
-    const triIdx = new Array(getVIdx(t.p1), getVIdx(t.p2), getVIdx(t.p3));
+    const len = Math.hypot(nx, ny, nz) || 1, norm = { x: nx / len, y: ny / len, z: nz / len };
+    const triIdx = [getVIdx(t.p1), getVIdx(t.p2), getVIdx(t.p3)];
     for (let k = 0; k < 3; k++) {
-      const a = triIdx.at(k), b = triIdx.at((k + 1) % 3);
+      const a = triIdx[k], b = triIdx[(k + 1) % 3];
       if (a === b) continue;
       const eKey = a < b ? `${a}_${b}` : `${b}_${a}`;
       if (!edgeMap.has(eKey)) {
-        edgeMap.set(eKey, { a, b, n1: norm, minDot: 1, count: 1 });
+        edgeMap.set(eKey, { a, b, norms: [norm] });
       } else {
-        const entry = edgeMap.get(eKey);
-        const dot = entry.n1.x * norm.x + entry.n1.y * norm.y + entry.n1.z * norm.z;
-        entry.minDot = Math.min(entry.minDot, dot);
-        entry.count++;
+        edgeMap.get(eKey).norms.push(norm);
       }
     }
   }
 
-  const allEdges = Array.from(edgeMap.values());
-  let cx = 0, cy = 0, cz = 0;
-  for (const pt of verts) { cx += pt.x; cy += pt.y; cz += pt.z; }
-  const vCount = verts.length || 1;
-  return { verts, allEdges, center: { x: cx / vCount, y: cy / vCount, z: cz / vCount } };
-}
-
-function buildAssembly(name, partMeshes, explodeMode = 'vertical', explodeStrength = 0.85) {
-  const v = new Array(), allEdges = new Array();
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
-
-  for (const pm of partMeshes) {
-    for (const pt of pm.verts) {
-      minX = Math.min(minX, pt.x); maxX = Math.max(maxX, pt.x);
-      minY = Math.min(minY, pt.y); maxY = Math.max(maxY, pt.y);
-      minZ = Math.min(minZ, pt.z); maxZ = Math.max(maxZ, pt.z);
+  const edges = [];
+  for (const e of edgeMap.values()) {
+    if (e.norms.length === 1) {
+      edges.push({ a: e.a, b: e.b, minDot: -1 });
+    } else {
+      let minDot = 1;
+      for (let i = 0; i < e.norms.length; i++) {
+        for (let j = i + 1; j < e.norms.length; j++) {
+          const d = e.norms[i].x * e.norms[j].x + e.norms[i].y * e.norms[j].y + e.norms[i].z * e.norms[j].z;
+          if (d < minDot) minDot = d;
+        }
+      }
+      edges.push({ a: e.a, b: e.b, minDot });
     }
   }
+  return { verts, edges };
+}
 
+function normalizeAssembly(name, partMeshes, explodeAxis = 'vertical', explodeStrength = 0.75) {
+  const v = [], e = [];
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+
+  // Compute bounding center of each individual part
+  const partCenters = partMeshes.map(pm => {
+    let pMinX = Infinity, pMaxX = -Infinity, pMinY = Infinity, pMaxY = -Infinity, pMinZ = Infinity, pMaxZ = -Infinity;
+    for (const pt of pm.verts) {
+      pMinX = Math.min(pMinX, pt.x); pMaxX = Math.max(pMaxX, pt.x);
+      pMinY = Math.min(pMinY, pt.y); pMaxY = Math.max(pMaxY, pt.y);
+      pMinZ = Math.min(pMinZ, pt.z); pMaxZ = Math.max(pMaxZ, pt.z);
+    }
+    const cx = (pMinX + pMaxX) / 2 || 0;
+    const cy = (pMinY + pMaxY) / 2 || 0;
+    const cz = (pMinZ + pMaxZ) / 2 || 0;
+    minX = Math.min(minX, pMinX); maxX = Math.max(maxX, pMaxX);
+    minY = Math.min(minY, pMinY); maxY = Math.max(maxY, pMaxY);
+    minZ = Math.min(minZ, pMinZ); maxZ = Math.max(maxZ, pMaxZ);
+    return { cx, cy, cz };
+  });
+
+  // Assembly geometric center (keeps all parts centered horizontally & vertically as sliced)
   const cx = (minX + maxX) / 2 || 0, cy = (minY + maxY) / 2 || 0, cz = (minZ + maxZ) / 2 || 0;
   const maxDim = Math.max(maxX - minX, maxY - minY, maxZ - minZ) || 1;
-  const normScale = 340 / maxDim;
+  const normScale = 360 / maxDim;
 
-  // Sort parts vertically (from top to bottom) so stacked layers separate cleanly in order
-  const sortedParts = partMeshes.slice().sort((a, b) => a.center.y - b.center.y);
-  const totalParts = sortedParts.length;
-
-  for (let idx = 0; idx < totalParts; idx++) {
-    const pm = sortedParts.at(idx);
+  partMeshes.forEach((pm, idx) => {
     const offset = v.length;
-
-    let ex = 0, ey = 0, ez = 0;
-    if (explodeMode === 'vertical') {
-      // Pure vertical stack explosion along Y-axis based on each part's vertical height & stack rank
-      const rankOffset = totalParts > 1 ? ((idx / (totalParts - 1)) - 0.5) * maxDim * 0.65 : 0;
-      const heightOffset = (pm.center.y - cy) * 0.75;
-      ey = (rankOffset + heightOffset) * explodeStrength;
-    } else {
-      ex = (pm.center.x - cx) * explodeStrength;
-      ey = (pm.center.y - cy) * explodeStrength;
-      ez = (pm.center.z - cz) * explodeStrength;
-    }
+    const pc = partCenters[idx];
+    const ex = explodeAxis === 'radial' ? (pc.cx - cx) * explodeStrength : 0;
+    const ey = (pc.cy - cy) * explodeStrength;
+    const ez = explodeAxis === 'radial' ? (pc.cz - cz) * explodeStrength : 0;
 
     for (const pt of pm.verts) {
       v.push({
@@ -182,84 +185,75 @@ function buildAssembly(name, partMeshes, explodeMode = 'vertical', explodeStreng
         ez: ez * normScale
       });
     }
-    for (const edge of pm.allEdges) {
-      allEdges.push({ a: edge.a + offset, b: edge.b + offset, minDot: edge.minDot, count: edge.count });
+    for (const edge of pm.edges) {
+      e.push({ a: edge.a + offset, b: edge.b + offset, minDot: edge.minDot });
     }
-  }
+  });
 
-  const assembly = { name, v, allEdges, activeEdges: new Array() };
-  filterEdgesByAngle(assembly, parseFloat(document.getElementById('edge-angle').value));
-  return assembly;
+  return { name, v, e };
 }
 
-function filterEdgesByAngle(assembly, angleDeg) {
-  const cosThreshold = Math.cos((angleDeg * Math.PI) / 180);
-  assembly.activeEdges = assembly.allEdges.filter(e => e.count === 1 || e.minDot < cosThreshold);
-}
-
-const loadedModels = new Array();
+const loadedModels = [];
 let mIdx = 0;
 
 async function initGallery() {
   const label = document.getElementById('model-label');
   for (const cfg of galleryConfig) {
-    let loadedCount = 0;
-    const total = cfg.parts.length;
-    label.textContent = `Loading CAD Assembly (0 / ${total})...`;
+    try {
+      let loadedCount = 0;
+      const total = cfg.parts.length;
+      label.textContent = `Loading CAD Assembly (0 / ${total})...`;
 
-    const results = await Promise.all(cfg.parts.map(async (p) => {
-      try {
+      const meshes = await Promise.all(cfg.parts.map(async (p) => {
         const res = await fetch(p.file);
-        if (!res.ok) return null;
-        const mesh = parseSTL(await res.arrayBuffer());
+        if (!res.ok) throw new Error(`Missing ${p.file}`);
+        const buf = await res.arrayBuffer();
         loadedCount++;
         label.textContent = `Loading CAD Assembly (${loadedCount} / ${total})...`;
-        return mesh;
-      } catch (err) {
-        return null;
-      }
-    }));
+        return parseSTL(buf);
+      }));
 
-    const validMeshes = results.filter(m => m !== null && m.verts.length > 0);
-    if (validMeshes.length > 0) {
-      loadedModels.push(buildAssembly(`${cfg.name} [${validMeshes.length}/${total}]`, validMeshes, cfg.explodeMode, cfg.explodeStrength));
-    } else {
-      label.textContent = `Could not find files in ${cfg.parts.at(0).file} (or drag & drop .STL here)`;
+      loadedModels.push(normalizeAssembly(cfg.name, meshes, cfg.explodeAxis, cfg.explodeStrength));
+    } catch (err) {
+      console.error(err);
+      label.textContent = `Error loading ${cfg.name} — verify files in ./models/battery-assembly/`;
     }
   }
   if (loadedModels.length > 0) {
-    label.textContent = loadedModels.at(0).name;
+    label.textContent = loadedModels[0].name;
   }
 }
 initGallery();
-
-document.getElementById('edge-angle').addEventListener('input', (e) => {
-  const deg = parseFloat(e.target.value);
-  document.getElementById('angle-val').innerHTML = `${deg}&deg;`;
-  for (const mod of loadedModels) filterEdgesByAngle(mod, deg);
-});
 
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', async (e) => {
   e.preventDefault();
   const files = Array.from(e.dataTransfer.files).filter(f => f.name.toLowerCase().endsWith('.stl'));
   if (files.length === 0) return;
-  const meshes = new Array();
-  for (const file of files) {
-    meshes.push(parseSTL(await file.arrayBuffer()));
-  }
-  const title = files.length === 1 ? `Preview // ${files.at(0).name}` : `Preview // ${files.length} Parts`;
-  const model = buildAssembly(title, meshes, 'vertical', 0.85);
+  const meshes = await Promise.all(files.map(async f => parseSTL(await f.arrayBuffer())));
+  const labelName = files.length === 1 ? `Preview // ${files[0].name}` : `Preview // ${files.length} Parts Stacked`;
+  const model = normalizeAssembly(labelName, meshes, 'vertical', 0.75);
   loadedModels.push(model);
   mIdx = loadedModels.length - 1;
   document.getElementById('model-label').textContent = model.name;
 });
 
-let rotX = 0.28, rotY = -0.55, zoom = 1.0, autoSpin = true, isExp = false, isHovering = false, expP = 0, drag = false, lastM = { x: 0, y: 0 }, cIdx = 0;
-const colors = new Array('#00f3ff', '#ffffff', '#00ff88', '#ff9900', '#b84dff');
+let rotX = 0.25, rotY = -0.55, zoom = 1.0, autoSpin = true, isExp = false, isHovering = false, expP = 0, drag = false, lastM = { x: 0, y: 0 }, cIdx = 0;
+let detailAngle = 8;
+let cosThreshold = Math.cos((detailAngle * Math.PI) / 180);
+const colors = ['#00f3ff', '#ffffff', '#00ff88', '#ff9900', '#b84dff'];
+
+const detailSlider = document.getElementById('detail-slider');
+const detailVal = document.getElementById('detail-val');
+detailSlider.oninput = (e) => {
+  detailAngle = parseInt(e.target.value, 10);
+  detailVal.textContent = `${detailAngle}°`;
+  cosThreshold = Math.cos((detailAngle * Math.PI) / 180);
+};
 
 function applyThemeColor(c) {
   document.body.style.color = c;
+  detailSlider.style.accentColor = c;
   document.querySelectorAll('.nav-arrow, .action-btn').forEach(b => {
     b.style.borderColor = c;
     b.style.color = b.classList.contains('active') ? '#050a12' : c;
@@ -270,7 +264,7 @@ function applyThemeColor(c) {
 function switchModel(d) {
   if (loadedModels.length === 0) return;
   mIdx = (mIdx + d + loadedModels.length) % loadedModels.length;
-  document.getElementById('model-label').textContent = loadedModels.at(mIdx).name;
+  document.getElementById('model-label').textContent = loadedModels[mIdx].name;
 }
 document.getElementById('prev-model').onclick = () => switchModel(-1);
 document.getElementById('next-model').onclick = () => switchModel(1);
@@ -289,9 +283,9 @@ window.onmousemove = (e) => {
 };
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); zoom = Math.max(0.3, Math.min(3.0, zoom * (e.deltaY > 0 ? 0.92 : 1.08))); }, { passive: false });
 
-document.getElementById('toggle-explode').onclick = (e) => { isExp = !isExp; e.target.classList.toggle('active', isExp); e.target.textContent = isExp ? 'Collapse View' : 'Exploded View'; applyThemeColor(colors.at(cIdx)); };
+document.getElementById('toggle-explode').onclick = (e) => { isExp = !isExp; e.target.classList.toggle('active', isExp); e.target.textContent = isExp ? 'Collapse View' : 'Exploded View'; applyThemeColor(colors[cIdx]); };
 document.getElementById('toggle-spin').onclick = (e) => { autoSpin = !autoSpin; e.target.textContent = autoSpin ? 'Pause Rotation' : 'Resume Rotation'; };
-document.getElementById('change-color').onclick = () => { cIdx = (cIdx + 1) % colors.length; applyThemeColor(colors.at(cIdx)); };
+document.getElementById('change-color').onclick = () => { cIdx = (cIdx + 1) % colors.length; applyThemeColor(colors[cIdx]); };
 
 function project(pt) {
   const px = pt.x + pt.ex * expP, py = pt.y + pt.ey * expP, pz = pt.z + pt.ez * expP;
@@ -299,7 +293,7 @@ function project(pt) {
   let z = pz * cY + px * sY;
   const cX = Math.cos(rotX), sX = Math.sin(rotX), y = py * cX - z * sX;
   z = z * cX + py * sX;
-  const scale = ((Math.min(width, height) * 0.40) / 200) * (750 / (750 + z)) * zoom;
+  const scale = ((Math.min(width, height) * 0.41) / 200) * (750 / (750 + z)) * zoom;
   return { x: width / 2 + x * scale, y: height / 2 + y * scale };
 }
 
@@ -309,10 +303,16 @@ function render() {
   ctx.fillStyle = '#050a12';
   ctx.fillRect(0, 0, width, height);
   if (loadedModels.length > 0) {
-    const col = colors.at(cIdx), mod = loadedModels.at(mIdx), proj = mod.v.map(project);
+    const col = colors[cIdx], mod = loadedModels[mIdx], proj = mod.v.map(project);
     ctx.shadowBlur = 12; ctx.shadowColor = col; ctx.strokeStyle = col; ctx.globalAlpha = 0.88; ctx.lineWidth = 1.4;
     ctx.beginPath();
-    for (const edge of mod.activeEdges) { const pA = proj.at(edge.a), pB = proj.at(edge.b); ctx.moveTo(pA.x, pA.y); ctx.lineTo(pB.x, pB.y); }
+    for (const edge of mod.e) {
+      if (detailAngle === 0 || edge.minDot < cosThreshold) {
+        const pA = proj[edge.a], pB = proj[edge.b];
+        ctx.moveTo(pA.x, pA.y);
+        ctx.lineTo(pB.x, pB.y);
+      }
+    }
     ctx.stroke();
     ctx.shadowBlur = 0; ctx.globalAlpha = 1;
   }
