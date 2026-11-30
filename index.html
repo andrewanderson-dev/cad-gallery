@@ -13,10 +13,12 @@
   #prev-model { left: 20px; }
   #next-model { right: 20px; }
   .model-indicator { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); font-size: 0.85rem; letter-spacing: 2px; text-transform: uppercase; opacity: 0.85; pointer-events: none; text-shadow: 0 0 8px currentColor; }
-  .controls-panel { position: absolute; bottom: 20px; left: 20px; background: rgba(5,15,28,0.8); border: 1px solid rgba(0,243,255,0.4); padding: 10px 14px; border-radius: 6px; display: flex; gap: 12px; backdrop-filter: blur(4px); }
+  .controls-panel { position: absolute; bottom: 20px; left: 20px; background: rgba(5,15,28,0.8); border: 1px solid rgba(0,243,255,0.4); padding: 10px 14px; border-radius: 6px; display: flex; gap: 12px; align-items: center; backdrop-filter: blur(4px); flex-wrap: wrap; }
   .controls-hint { position: absolute; bottom: 20px; right: 20px; background: rgba(5,15,28,0.65); border: 1px solid rgba(0,243,255,0.25); padding: 10px 14px; border-radius: 6px; font-size: 0.8rem; opacity: 0.85; pointer-events: none; backdrop-filter: blur(4px); }
   button.action-btn { background: rgba(255,255,255,0.08); border: 1px solid #00f3ff; color: #00f3ff; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-weight: bold; transition: 0.2s; }
   button.action-btn:hover, button.action-btn.active { background: #00f3ff; color: #050a12; box-shadow: 0 0 12px #00f3ff; }
+  .slider-group { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; font-weight: bold; }
+  input[type="range"] { accent-color: #00f3ff; cursor: pointer; width: 90px; }
 </style>
 </head>
 <body>
@@ -25,7 +27,12 @@
   <div class="controls-panel">
     <button id="toggle-explode" class="action-btn">Exploded View</button>
     <button id="toggle-spin" class="action-btn">Pause Rotation</button>
-    <button id="change-color" class="action-btn">Cycle Hologram Color</button>
+    <button id="change-color" class="action-btn">Cycle Color</button>
+    <div class="slider-group">
+      <label for="detail-slider">Detail:</label>
+      <input type="range" id="detail-slider" min="0" max="45" value="8" step="1">
+      <span id="detail-val">8°</span>
+    </div>
   </div>
   <div id="model-label" class="model-indicator">Loading CAD Model...</div>
   <div class="controls-hint">Hover: Explode &nbsp;|&nbsp; Drag: Rotate &nbsp;|&nbsp; Scroll: Zoom</div>
@@ -51,15 +58,22 @@ function parseSTL(buffer, ex, ey, ez) {
   const isBinary = buffer.byteLength >= 84 && (84 + view.getUint32(80, true) * 50 === buffer.byteLength);
   const tris = [];
 
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  const trackBounds = (p) => {
+    if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+    if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z;
+  };
+
   if (isBinary) {
     const count = view.getUint32(80, true);
     for (let i = 0; i < count; i++) {
       const off = 84 + i * 50;
-      tris.push({
-        p1: { x: view.getFloat32(off + 12, true), y: view.getFloat32(off + 16, true), z: view.getFloat32(off + 20, true) },
-        p2: { x: view.getFloat32(off + 24, true), y: view.getFloat32(off + 28, true), z: view.getFloat32(off + 32, true) },
-        p3: { x: view.getFloat32(off + 36, true), y: view.getFloat32(off + 40, true), z: view.getFloat32(off + 44, true) }
-      });
+      const p1 = { x: view.getFloat32(off + 12, true), y: view.getFloat32(off + 16, true), z: view.getFloat32(off + 20, true) };
+      const p2 = { x: view.getFloat32(off + 24, true), y: view.getFloat32(off + 28, true), z: view.getFloat32(off + 32, true) };
+      const p3 = { x: view.getFloat32(off + 36, true), y: view.getFloat32(off + 40, true), z: view.getFloat32(off + 44, true) };
+      trackBounds(p1); trackBounds(p2); trackBounds(p3);
+      tris.push({ p1, p2, p3 });
     }
   } else {
     const text = new TextDecoder().decode(buffer);
@@ -67,7 +81,9 @@ function parseSTL(buffer, ex, ey, ez) {
     const pts = [];
     let m;
     while ((m = vRegex.exec(text)) !== null) {
-      pts.push({ x: parseFloat(m[1]), y: parseFloat(m[2]), z: parseFloat(m[3]) });
+      const pt = { x: parseFloat(m[1]), y: parseFloat(m[2]), z: parseFloat(m[3]) };
+      trackBounds(pt);
+      pts.push(pt);
       if (pts.length === 3) {
         tris.push({ p1: pts[0], p2: pts[1], p3: pts[2] });
         pts.length = 0;
@@ -75,12 +91,15 @@ function parseSTL(buffer, ex, ey, ez) {
     }
   }
 
+  const diag = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) || 1;
+  const invTol = 1 / (diag * 1e-5);
+
   const vMap = new Map(), verts = [], edgeMap = new Map();
   const getVIdx = (pt) => {
-    const key = `${pt.x.toFixed(4)},${pt.y.toFixed(4)},${pt.z.toFixed(4)}`;
+    const key = `${Math.round(pt.x * invTol)},${Math.round(pt.y * invTol)},${Math.round(pt.z * invTol)}`;
     if (!vMap.has(key)) {
       vMap.set(key, verts.length);
-      verts.push({ x: pt.x, y: -pt.y, z: pt.z, ex: ex, ey: -ey, ez: ez });
+      verts.push({ x: pt.x, y: -pt.y, z: pt.z, ex, ey: -ey, ez });
     }
     return vMap.get(key);
   };
@@ -89,51 +108,59 @@ function parseSTL(buffer, ex, ey, ez) {
     const ux = t.p2.x - t.p1.x, uy = t.p2.y - t.p1.y, uz = t.p2.z - t.p1.z;
     const vx = t.p3.x - t.p1.x, vy = t.p3.y - t.p1.y, vz = t.p3.z - t.p1.z;
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    const len = Math.hypot(nx, ny, nz) || 1;
+    const len = Math.hypot(nx, ny, nz);
+    if (len === 0) continue;
     const norm = { x: nx / len, y: ny / len, z: nz / len };
 
     const triIdx = [getVIdx(t.p1), getVIdx(t.p2), getVIdx(t.p3)];
     for (let k = 0; k < 3; k++) {
       const a = triIdx[k], b = triIdx[(k + 1) % 3];
+      if (a === b) continue;
       const eKey = a < b ? `${a}_${b}` : `${b}_${a}`;
       if (!edgeMap.has(eKey)) {
-        edgeMap.set(eKey, { a, b, n1: norm, count: 1 });
+        edgeMap.set(eKey, { a, b, norms: [norm] });
       } else {
-        const entry = edgeMap.get(eKey);
-        entry.n2 = norm;
-        entry.count++;
+        edgeMap.get(eKey).norms.push(norm);
       }
     }
   }
 
-  const edges = [];
-  const cosThreshold = Math.cos((22 * Math.PI) / 180);
+  const allEdges = [];
   for (const e of edgeMap.values()) {
-    if (e.count === 1 || !e.n2 || (e.n1.x * e.n2.x + e.n1.y * e.n2.y + e.n1.z * e.n2.z) < cosThreshold) {
-      edges.push({ a: e.a, b: e.b });
+    if (e.norms.length === 1) {
+      allEdges.push({ a: e.a, b: e.b, minDot: -1 });
+    } else {
+      let minDot = 1;
+      for (let i = 0; i < e.norms.length; i++) {
+        for (let j = i + 1; j < e.norms.length; j++) {
+          const n1 = e.norms[i], n2 = e.norms[j];
+          const dot = n1.x * n2.x + n1.y * n2.y + n1.z * n2.z;
+          if (dot < minDot) minDot = dot;
+        }
+      }
+      allEdges.push({ a: e.a, b: e.b, minDot });
     }
   }
-  return { verts, edges };
+  return { verts, allEdges };
 }
 
 function normalizeAssembly(name, partMeshes) {
-  const v = [], e = [];
+  const v = [], allEdges = [];
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const pm of partMeshes) {
     const offset = v.length;
     for (const pt of pm.verts) {
-      minX = Math.min(minX, pt.x); maxX = Math.max(maxX, pt.x);
-      minY = Math.min(minY, pt.y); maxY = Math.max(maxY, pt.y);
-      minZ = Math.min(minZ, pt.z); maxZ = Math.max(maxZ, pt.z);
+      if (pt.x < minX) minX = pt.x; if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y; if (pt.y > maxY) maxY = pt.y;
+      if (pt.z < minZ) minZ = pt.z; if (pt.z > maxZ) maxZ = pt.z;
       v.push(pt);
     }
-    for (const edge of pm.edges) {
-      e.push({ a: edge.a + offset, b: edge.b + offset });
+    for (const edge of pm.allEdges) {
+      allEdges.push({ a: edge.a + offset, b: edge.b + offset, minDot: edge.minDot });
     }
   }
   const cx = (minX + maxX) / 2 || 0, cy = (minY + maxY) / 2 || 0, cz = (minZ + maxZ) / 2 || 0;
-  const maxDim = Math.max(maxX - minX, maxY - minY, maxZ - minZ) || 1;
-  const normScale = 360 / maxDim;
+  const normScale = 360 / (Math.max(maxX - minX, maxY - minY, maxZ - minZ) || 1);
   for (const pt of v) {
     pt.x = (pt.x - cx) * normScale;
     pt.y = (pt.y - cy) * normScale;
@@ -142,9 +169,21 @@ function normalizeAssembly(name, partMeshes) {
     pt.ey *= normScale;
     pt.ez *= normScale;
   }
-  return { name, v, e };
+  const model = { name, v, allEdges, e: [] };
+  filterModelEdges(model, currentAngleDeg);
+  return model;
 }
 
+function filterModelEdges(model, angleDeg) {
+  if (angleDeg <= 0) {
+    model.e = model.allEdges;
+    return;
+  }
+  const cosThreshold = Math.cos((angleDeg * Math.PI) / 180);
+  model.e = model.allEdges.filter(edge => edge.minDot <= cosThreshold);
+}
+
+let currentAngleDeg = 8;
 const loadedModels = [];
 let mIdx = 0;
 
@@ -162,9 +201,7 @@ async function initGallery() {
       document.getElementById('model-label').textContent = `Drag & drop an .STL file here (or check ${cfg.parts[0].file})`;
     }
   }
-  if (loadedModels.length > 0) {
-    document.getElementById('model-label').textContent = loadedModels[0].name;
-  }
+  if (loadedModels.length > 0) document.getElementById('model-label').textContent = loadedModels[0].name;
 }
 initGallery();
 
@@ -179,11 +216,20 @@ window.addEventListener('drop', async (e) => {
   document.getElementById('model-label').textContent = model.name;
 });
 
+const detailSlider = document.getElementById('detail-slider');
+const detailVal = document.getElementById('detail-val');
+detailSlider.oninput = (e) => {
+  currentAngleDeg = parseInt(e.target.value, 10);
+  detailVal.textContent = currentAngleDeg === 0 ? 'All' : `${currentAngleDeg}°`;
+  for (const mod of loadedModels) filterModelEdges(mod, currentAngleDeg);
+};
+
 let rotX = 0.25, rotY = -0.55, zoom = 1.0, autoSpin = true, isExp = false, isHovering = false, expP = 0, drag = false, lastM = { x: 0, y: 0 }, cIdx = 0;
 const colors = ['#00f3ff', '#ffffff', '#00ff88', '#ff9900', '#b84dff'];
 
 function applyThemeColor(c) {
   document.body.style.color = c;
+  detailSlider.style.accentColor = c;
   document.querySelectorAll('.nav-arrow, .action-btn').forEach(b => {
     b.style.borderColor = c;
     b.style.color = b.classList.contains('active') ? '#050a12' : c;
@@ -198,10 +244,7 @@ function switchModel(d) {
 }
 document.getElementById('prev-model').onclick = () => switchModel(-1);
 document.getElementById('next-model').onclick = () => switchModel(1);
-window.onkeydown = (e) => {
-  if (e.key === 'ArrowLeft') switchModel(-1);
-  if (e.key === 'ArrowRight') switchModel(1);
-};
+window.onkeydown = (e) => { if (e.key === 'ArrowLeft') switchModel(-1); if (e.key === 'ArrowRight') switchModel(1); };
 
 canvas.onmousedown = (e) => { drag = true; lastM = { x: e.clientX, y: e.clientY }; };
 window.onmouseup = () => drag = false;
@@ -214,25 +257,11 @@ window.onmousemove = (e) => {
   }
   isHovering = e.target === canvas && Math.hypot(e.clientX - width / 2, e.clientY - height / 2) <= Math.min(width, height) * 0.38 * zoom;
 };
-canvas.addEventListener('wheel', (e) => {
-  e.preventDefault();
-  zoom = Math.max(0.3, Math.min(3.0, zoom * (e.deltaY > 0 ? 0.92 : 1.08)));
-}, { passive: false });
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); zoom = Math.max(0.3, Math.min(3.0, zoom * (e.deltaY > 0 ? 0.92 : 1.08))); }, { passive: false });
 
-document.getElementById('toggle-explode').onclick = (e) => {
-  isExp = !isExp;
-  e.target.classList.toggle('active', isExp);
-  e.target.textContent = isExp ? 'Collapse View' : 'Exploded View';
-  applyThemeColor(colors[cIdx]);
-};
-document.getElementById('toggle-spin').onclick = (e) => {
-  autoSpin = !autoSpin;
-  e.target.textContent = autoSpin ? 'Pause Rotation' : 'Resume Rotation';
-};
-document.getElementById('change-color').onclick = () => {
-  cIdx = (cIdx + 1) % colors.length;
-  applyThemeColor(colors[cIdx]);
-};
+document.getElementById('toggle-explode').onclick = (e) => { isExp = !isExp; e.target.classList.toggle('active', isExp); e.target.textContent = isExp ? 'Collapse View' : 'Exploded View'; applyThemeColor(colors[cIdx]); };
+document.getElementById('toggle-spin').onclick = (e) => { autoSpin = !autoSpin; e.target.textContent = autoSpin ? 'Pause Rotation' : 'Resume Rotation'; };
+document.getElementById('change-color').onclick = () => { cIdx = (cIdx + 1) % colors.length; applyThemeColor(colors[cIdx]); };
 
 function project(pt) {
   const px = pt.x + pt.ex * expP, py = pt.y + pt.ey * expP, pz = pt.z + pt.ez * expP;
